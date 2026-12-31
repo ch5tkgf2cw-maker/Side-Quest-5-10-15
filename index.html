@@ -40,6 +40,7 @@
     button:disabled { opacity:.55; cursor:default; }
     a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline:3px solid var(--goud); outline-offset:2px; }
     .rij { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px; align-items:center; }
+    #beheer > h3 { margin:24px 0 10px; }
     .rij a { color:var(--tekst); font-weight:600; }
     #stappen { padding-left:1.3em; margin:12px 0 0; }
     #stappen li { margin:4px 0; }
@@ -113,15 +114,19 @@
         <h2>Beheer</h2>
         <h3>Te beoordelen</h3><div id="beoordelen"></div>
         <form class="kaart" id="nieuweopdracht">
-          <h3>Nieuwe quest</h3>
+          <h3 id="questtitel">Nieuwe quest</h3>
           <label>Titel <input id="titel" maxlength="100" required></label>
           <label>Beschrijving <textarea id="beschrijving" rows="3"></textarea></label>
           <label>Moeilijkheid <select id="niveau">
             <option value="5">Makkelijk (5 punten)</option>
             <option value="10">Gemiddeld (10 punten)</option>
             <option value="15">Moeilijk (15 punten)</option></select></label>
-          <button>Quest toevoegen</button>
+          <div class="rij">
+            <button id="questknop">Quest toevoegen</button>
+            <button type="button" class="licht" id="annuleer" hidden>Annuleren</button>
+          </div>
         </form>
+        <h3>Alle quests</h3><div id="allequests"></div>
       </section>
     </div>
   </main>
@@ -136,7 +141,7 @@
     const $ = id => document.getElementById(id);
     const NIVEAU = { 5: "Makkelijk", 10: "Gemiddeld", 15: "Moeilijk" };
     const MAX = 50 * 1024 * 1024;
-    let gebruiker = null, registreren = false;
+    let gebruiker = null, registreren = false, bewerkId = null;
 
     function maak(tag, tekst, klasse) {
       const el = document.createElement(tag);
@@ -284,18 +289,48 @@
       }));
       $("beoordelen").replaceChildren(...kaarten);
       if (!open.length) $("beoordelen").append(maak("p", "Niets te beoordelen.", "zacht"));
+
+      const quests = await check(db.from("opdrachten").select("*").order("actief", { ascending: false }).order("punten").order("id"));
+      $("allequests").replaceChildren(...quests.map(beheerKaart));
     }
+
+    function beheerKaart(o) {
+      const kaart = maak("article", null, "kaart"), rij = maak("div", null, "rij");
+      const pasAan = maak("button", "Aanpassen", "licht"), zet = maak("button", o.actief ? "Verwijderen" : "Terugzetten", "licht");
+      pasAan.onclick = () => bewerk(o);
+      // Verwijderen verbergt de quest, zodat verdiende punten blijven staan.
+      zet.onclick = () => doe(zet, async () => {
+        await check(db.from("opdrachten").update({ actief: !o.actief }).eq("id", o.id));
+        if (bewerkId === o.id) bewerk(null);
+        await laad();
+        meld(o.actief ? "Quest verwijderd. Verdiende punten blijven staan." : "Quest teruggezet.");
+      });
+      rij.append(pasAan, zet);
+      kaart.append(maak("h3", o.titel), maak("p", o.punten + " punten" + (o.actief ? "" : " · verwijderd, niet zichtbaar voor spelers"), "zacht"), rij);
+      return kaart;
+    }
+
+    // Vult het formulier met een bestaande quest, of maakt het leeg (null).
+    function bewerk(o) {
+      bewerkId = o ? o.id : null;
+      $("nieuweopdracht").reset();
+      if (o) { $("titel").value = o.titel; $("beschrijving").value = o.beschrijving; $("niveau").value = o.punten; }
+      $("questtitel").textContent = o ? "Quest aanpassen" : "Nieuwe quest";
+      $("questknop").textContent = o ? "Opslaan" : "Quest toevoegen";
+      $("annuleer").hidden = !o;
+      if (o) { $("nieuweopdracht").scrollIntoView(); $("titel").focus({ preventScroll: true }); }
+    }
+    $("annuleer").onclick = () => bewerk(null);
 
     $("nieuweopdracht").onsubmit = e => {
       e.preventDefault();
-      const form = e.target;
-      doe(form.querySelector("button"), async () => {
-        await check(db.from("opdrachten").insert({
-          titel: $("titel").value.trim(), beschrijving: $("beschrijving").value.trim(), punten: Number($("niveau").value)
-        }));
-        form.reset();
+      doe($("questknop"), async () => {
+        const quest = { titel: $("titel").value.trim(), beschrijving: $("beschrijving").value.trim(), punten: Number($("niveau").value) };
+        const id = bewerkId;
+        await check(id ? db.from("opdrachten").update(quest).eq("id", id) : db.from("opdrachten").insert(quest));
+        bewerk(null);
         await laad();
-        meld("Quest toegevoegd.");
+        meld(id ? "Quest aangepast." : "Quest toegevoegd.");
       });
     };
 
