@@ -42,6 +42,11 @@
     .rij { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px; align-items:center; }
     #beheer > h3 { margin:24px 0 10px; }
     .rij a { color:var(--tekst); font-weight:600; }
+    #aftellen { text-align:center; border:1px solid var(--goud); border-radius:12px; background:var(--diep); padding:22px 12px; margin-bottom:22px; }
+    #aftellen h2 { margin:0 0 10px; }
+    #klok { display:flex; justify-content:center; gap:clamp(14px,6vw,40px); }
+    #klok b { display:block; font:600 clamp(2.8rem,15vw,4.6rem)/1.05 "Saira Semi Condensed","Arial Narrow",sans-serif; font-variant-numeric:tabular-nums; color:var(--goud); }
+    #klok span { font-size:.85rem; color:var(--zacht); }
     #stappen { padding-left:1.3em; margin:12px 0 0; }
     #stappen li { margin:4px 0; }
     #ranglijst .kaart { padding:4px 0; }
@@ -83,6 +88,16 @@
 
   <main>
     <p id="melding" role="status" hidden></p>
+
+    <section id="aftellen" hidden>
+      <h2>Seizoen 2027 start om middernacht</h2>
+      <div id="klok" role="timer">
+        <div><b id="uren">00</b><span>uur</span></div>
+        <div><b id="minuten">00</b><span>min</span></div>
+        <div><b id="seconden">00</b><span>sec</span></div>
+      </div>
+      <p class="zacht" id="aftekst"></p>
+    </section>
 
     <section id="inloggen" hidden>
       <p>Doe opdrachten in het echte leven, bewijs het en klim in de ranglijst.</p>
@@ -138,6 +153,9 @@
     const SUPABASE_KEY = "sb_publishable_3R5JgoVdfM-IaFp6pFscBQ_tg3qOsp2";
     const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
+    // Start van het seizoen: 1 januari 2027, 00:00 Belgische tijd.
+    const START = Date.parse("2027-01-01T00:00:00+01:00");
+
     const $ = id => document.getElementById(id);
     const NIVEAU = { 5: "Makkelijk", 10: "Gemiddeld", 15: "Moeilijk" };
     const MAX = 50 * 1024 * 1024;
@@ -161,6 +179,7 @@
       if (/not confirmed/i.test(t)) return "Bevestig eerst je e-mailadres via de mail die je kreeg.";
       if (/already registered/i.test(t)) return "Er bestaat al een account met dit e-mailadres.";
       if (/duplicate key/i.test(t)) return "Je hebt deze quest al ingediend.";
+      if (/row-level security/i.test(t)) return "Deze quest is nu niet open.";
       if (/mime type/i.test(t)) return "Dit soort bestand kan niet. Kies een foto of video.";
       return "Er ging iets mis: " + t;
     }
@@ -207,6 +226,7 @@
       gebruiker = sessie?.user ?? null;
       $("inloggen").hidden = !!gebruiker;
       $("spel").hidden = $("menu").hidden = !gebruiker;
+      tik();
       if (gebruiker) await laad();
     }
 
@@ -219,8 +239,12 @@
       ]);
       $("welkom").textContent = "Welkom, " + profiel.naam + "!";
       const status = Object.fromEntries(mijn.map(i => [i.opdracht_id, i.status]));
-      $("opdrachtenlijst").replaceChildren(...opdrachten.map(o => opdrachtKaart(o, status[o.id])));
-      if (!opdrachten.length) $("opdrachtenlijst").append(maak("p", "Er zijn nog geen quests.", "zacht"));
+      const gestart = Date.now() >= START;
+      const zichtbaar = !gestart ? [] : opdrachten.filter(o =>
+        !voorbij(o) || ["ingediend", "goedgekeurd"].includes(status[o.id]));
+      $("opdrachtenlijst").replaceChildren(...zichtbaar.map(o => opdrachtKaart(o, status[o.id])));
+      if (!zichtbaar.length) $("opdrachtenlijst").append(maak("p",
+        gestart ? "Er zijn nog geen quests." : "Nog even geduld: de quests verschijnen om middernacht.", "zacht"));
 
       $("ranglijstrijen").replaceChildren(...stand.map(s => {
         const rij = maak("tr");
@@ -233,6 +257,35 @@
       if (profiel.is_beheerder) await laadBeheer();
     }
 
+    const voorbij = o => !!o.tot && Date.now() >= Date.parse(o.tot);
+    const einddag = o => new Date(Date.parse(o.tot) - 1).toLocaleDateString("nl-BE",
+      { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Brussels" });
+
+    // Aftelklok. Om middernacht verschijnen de quests vanzelf.
+    function tik() {
+      const rest = Math.ceil((START - Date.now()) / 1000);
+      $("aftellen").hidden = rest <= 0;
+      if (rest <= 0) return false;
+      const twee = n => String(n).padStart(2, "0");
+      $("uren").textContent = twee(Math.floor(rest / 3600));
+      $("minuten").textContent = twee(Math.floor(rest / 60) % 60);
+      $("seconden").textContent = twee(rest % 60);
+      $("aftekst").textContent = gebruiker ? "Je doet mee! Kom om middernacht terug voor de eerste quests." : "Maak nu al je account, dan kun je meteen beginnen.";
+      return true;
+    }
+    async function start(poging = 1) {
+      if (!gebruiker) return;
+      try { await laad(); } catch (fout) { if (poging >= 6) return meld(vertaal(fout), true); }
+      // De klok van dit toestel kan iets voorlopen, probeer het dan opnieuw.
+      if (!$("opdrachtenlijst").querySelector("article") && poging < 6) return setTimeout(start, 5000, poging + 1);
+      meld("🎉 Gelukkig nieuwjaar! Seizoen 2027 is begonnen.");
+    }
+    if (tik()) {
+      const klok = setInterval(() => {
+        if (!tik()) { clearInterval(klok); setTimeout(start, 1500); }
+      }, 1000);
+    }
+
     function opdrachtKaart(o, status) {
       const kaart = maak("article", null, "kaart quest"), badge = maak("div", null, "badge"), inhoud = maak("div");
       badge.append(maak("b", o.punten), maak("span", "punten"), maak("span", NIVEAU[o.punten]));
@@ -240,6 +293,7 @@
       if (status === "goedgekeurd") kaart.classList.add("klaar");
       inhoud.append(maak("h3", o.titel));
       if (o.beschrijving) inhoud.append(maak("p", o.beschrijving));
+      if (o.tot && !status) inhoud.append(maak("p", "Telt alleen tot en met " + einddag(o) + ".", "zacht"));
       if (status === "goedgekeurd") inhoud.append(maak("p", "✅ Goedgekeurd, je hebt " + o.punten + " punten verdiend.", "zacht"));
       else if (status === "ingediend") inhoud.append(maak("p", "⏳ Ingediend, wacht op goedkeuring.", "zacht"));
       else {
