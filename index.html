@@ -2,33 +2,260 @@
 <html lang="nl">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mijn Spel Site</title>
+  <style>
+    :root { --bg:#f3f6f1; --kaart:#fff; --tekst:#17251d; --zacht:#56655c; --lijn:#d5ded6; --accent:#17633f; --fout:#a92a20; }
+    * { box-sizing:border-box; }
+    [hidden] { display:none !important; }
+    body { margin:0; background:var(--bg); color:var(--tekst); font:16px/1.5 system-ui,sans-serif; }
+    header { background:var(--accent); color:#fff; padding:20px 16px; }
+    .binnen, main { max-width:760px; margin:0 auto; }
+    main { padding:16px; }
+    h1 { margin:0; font-size:1.6rem; }
+    h2 { margin:28px 0 12px; }
+    h3 { margin:0; font-size:1.1rem; }
+    p { margin:6px 0; }
+    nav { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; margin-top:10px; }
+    nav a { color:#fff; padding:6px 0; }
+    .kaart { background:var(--kaart); border:1px solid var(--lijn); border-radius:10px; padding:16px; margin-bottom:12px; }
+    .kop { display:flex; justify-content:space-between; gap:12px; align-items:start; }
+    .punten { white-space:nowrap; font-weight:700; color:var(--accent); }
+    .zacht { color:var(--zacht); }
+    label { display:block; margin:10px 0; font-weight:600; }
+    input, textarea, select { display:block; width:100%; margin-top:4px; padding:10px; font:inherit; border:1px solid #87958c; border-radius:7px; background:#fff; color:inherit; }
+    button { font:inherit; font-weight:600; padding:10px 16px; border:1px solid var(--accent); border-radius:7px; background:var(--accent); color:#fff; cursor:pointer; }
+    button.licht { background:#fff; color:var(--accent); }
+    button:disabled { opacity:.55; cursor:default; }
+    .rij { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
+    table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--lijn); }
+    th, td { text-align:left; padding:10px; border-bottom:1px solid var(--lijn); overflow-wrap:anywhere; }
+    #melding { padding:12px 16px; border-radius:8px; background:#dcefe3; margin:0 0 12px; }
+    #melding.fout { background:#fbe4e1; color:var(--fout); }
+  </style>
 </head>
 <body>
+  <header><div class="binnen">
+    <h1>Mijn Spel Site</h1>
+    <nav id="menu" hidden>
+      <a href="#opdrachten">Opdrachten</a>
+      <a href="#ranglijst">Ranglijst</a>
+      <a href="#beheer" id="beheerlink" hidden>Beheer</a>
+      <button class="licht" id="uitloggen">Uitloggen</button>
+    </nav>
+  </div></header>
 
-  <h1>Welkom bij Mijn Spel Site</h1>
-  <p>Hier vind je opdrachten en de ranglijst van spelers.</p>
+  <main>
+    <p id="melding" role="status" hidden></p>
 
-  <nav>
-    <a href="#opdrachten">Opdrachten</a> |
-    <a href="#ranglijst">Ranglijst</a>
-  </nav>
+    <section id="inloggen" hidden>
+      <h2 id="inlogtitel">Inloggen</h2>
+      <form class="kaart" id="inlogform">
+        <label id="naamveld" hidden>Spelersnaam (zichtbaar in de ranglijst)
+          <input id="naam" maxlength="30" autocomplete="nickname"></label>
+        <label>E-mailadres <input id="email" type="email" required autocomplete="email"></label>
+        <label>Wachtwoord <input id="wachtwoord" type="password" minlength="8" required autocomplete="current-password"></label>
+        <div class="rij">
+          <button id="inlogknop">Inloggen</button>
+          <button type="button" class="licht" id="wissel">Nieuw account maken</button>
+        </div>
+      </form>
+    </section>
 
-  <hr>
+    <div id="spel" hidden>
+      <p id="welkom"></p>
+      <section id="opdrachten"><h2>Opdrachten</h2><div id="opdrachtenlijst"></div></section>
+      <section id="ranglijst"><h2>Ranglijst</h2>
+        <table><thead><tr><th>#</th><th>Speler</th><th>Opdrachten</th><th>Punten</th></tr></thead><tbody id="ranglijstrijen"></tbody></table>
+      </section>
+      <section id="beheer" hidden>
+        <h2>Beheer</h2>
+        <h3>Te beoordelen</h3><div id="beoordelen"></div>
+        <form class="kaart" id="nieuweopdracht">
+          <h3>Nieuwe opdracht</h3>
+          <label>Titel <input id="titel" maxlength="100" required></label>
+          <label>Beschrijving <textarea id="beschrijving" rows="3"></textarea></label>
+          <label>Moeilijkheid <select id="niveau">
+            <option value="5">Makkelijk (5 punten)</option>
+            <option value="10">Gemiddeld (10 punten)</option>
+            <option value="15">Moeilijk (15 punten)</option></select></label>
+          <button>Opdracht toevoegen</button>
+        </form>
+      </section>
+    </div>
+  </main>
 
-  <section id="opdrachten">
-    <h2>Opdrachten</h2>
-    <p>Hier komen straks de opdrachten die spelers kunnen doen.</p>
-  </section>
-
-  <hr>
-
-  <section id="ranglijst">
-    <h2>Ranglijst</h2>
-    <p>Hier komt straks de ranking van spelers.</p>
-  </section>
-<!-- update2 -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  
+  <script>
+    // Deze twee gegevens mogen openbaar zijn. Zet hier nooit een secret key.
+    const SUPABASE_URL = "https://spwvujhmgcmtdywbokmu.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_3R5JgoVdfM-IaFp6pFscBQ_tg3qOsp2";
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const $ = id => document.getElementById(id);
+    const NIVEAU = { 5: "Makkelijk", 10: "Gemiddeld", 15: "Moeilijk" };
+    const MAX = 50 * 1024 * 1024;
+    let gebruiker = null, registreren = false;
+
+    function maak(tag, tekst, klasse) {
+      const el = document.createElement(tag);
+      if (tekst != null) el.textContent = tekst;
+      if (klasse) el.className = klasse;
+      return el;
+    }
+    function meld(tekst, fout = false) {
+      $("melding").textContent = tekst;
+      $("melding").className = fout ? "fout" : "";
+      $("melding").hidden = !tekst;
+      if (tekst) $("melding").scrollIntoView({ block: "center" });
+    }
+    function vertaal(fout) {
+      const t = fout.message || String(fout);
+      if (/invalid login/i.test(t)) return "E-mailadres of wachtwoord klopt niet.";
+      if (/not confirmed/i.test(t)) return "Bevestig eerst je e-mailadres via de mail die je kreeg.";
+      if (/already registered/i.test(t)) return "Er bestaat al een account met dit e-mailadres.";
+      if (/duplicate key/i.test(t)) return "Je hebt deze opdracht al ingediend.";
+      if (/mime type/i.test(t)) return "Dit soort bestand kan niet. Kies een foto of video.";
+      return "Er ging iets mis: " + t;
+    }
+    async function check(vraag) {
+      const { data, error } = await vraag;
+      if (error) throw error;
+      return data;
+    }
+    // Voert een actie uit met de knop tijdelijk uitgeschakeld.
+    async function doe(knop, actie) {
+      knop.disabled = true;
+      meld("");
+      try { await actie(); } catch (fout) { meld(vertaal(fout), true); }
+      finally { knop.disabled = false; }
+    }
+
+    $("wissel").onclick = () => {
+      registreren = !registreren;
+      $("naamveld").hidden = !registreren;
+      $("naam").required = registreren;
+      $("wachtwoord").autocomplete = registreren ? "new-password" : "current-password";
+      $("inlogtitel").textContent = $("inlogknop").textContent = registreren ? "Account maken" : "Inloggen";
+      $("wissel").textContent = registreren ? "Ik heb al een account" : "Nieuw account maken";
+    };
+    $("inlogform").onsubmit = e => {
+      e.preventDefault();
+      doe($("inlogknop"), async () => {
+        const email = $("email").value.trim(), password = $("wachtwoord").value;
+        const data = await check(registreren
+          ? db.auth.signUp({ email, password, options: { data: { naam: $("naam").value.trim() } } })
+          : db.auth.signInWithPassword({ email, password }));
+        $("wachtwoord").value = "";
+        if (!data.session) return meld("Account gemaakt. Bevestig je e-mailadres en log daarna in.");
+        await toon(data.session);
+      });
+    };
+    $("uitloggen").onclick = () => doe($("uitloggen"), async () => {
+      const { error } = await db.auth.signOut();
+      if (error) throw error;
+      await toon(null);
+    });
+
+    async function toon(sessie) {
+      gebruiker = sessie?.user ?? null;
+      $("inloggen").hidden = !!gebruiker;
+      $("spel").hidden = $("menu").hidden = !gebruiker;
+      if (gebruiker) await laad();
+    }
+
+    async function laad() {
+      const [profiel, opdrachten, mijn, stand] = await Promise.all([
+        check(db.from("profielen").select("naam, is_beheerder").eq("id", gebruiker.id).single()),
+        check(db.from("opdrachten").select("*").eq("actief", true).order("punten").order("id")),
+        check(db.from("inzendingen").select("opdracht_id, status").eq("speler_id", gebruiker.id).order("id")),
+        check(db.rpc("ranglijst"))
+      ]);
+      $("welkom").textContent = "Welkom, " + profiel.naam + "!";
+      const status = Object.fromEntries(mijn.map(i => [i.opdracht_id, i.status]));
+      $("opdrachtenlijst").replaceChildren(...opdrachten.map(o => opdrachtKaart(o, status[o.id])));
+      if (!opdrachten.length) $("opdrachtenlijst").append(maak("p", "Er zijn nog geen opdrachten.", "zacht"));
+
+      $("ranglijstrijen").replaceChildren(...stand.map(s => {
+        const rij = maak("tr");
+        const plaats = 1 + stand.filter(x => x.punten > s.punten).length;
+        rij.append(maak("td", plaats), maak("td", s.naam), maak("td", s.aantal), maak("td", s.punten));
+        return rij;
+      }));
+
+      $("beheer").hidden = $("beheerlink").hidden = !profiel.is_beheerder;
+      if (profiel.is_beheerder) await laadBeheer();
+    }
+
+    function opdrachtKaart(o, status) {
+      const kaart = maak("article", null, "kaart"), kop = maak("div", null, "kop");
+      kop.append(maak("h3", o.titel), maak("span", NIVEAU[o.punten] + " · " + o.punten + " punten", "punten"));
+      kaart.append(kop, maak("p", o.beschrijving));
+      if (status === "goedgekeurd") kaart.append(maak("p", "✅ Goedgekeurd, je hebt " + o.punten + " punten verdiend.", "zacht"));
+      else if (status === "ingediend") kaart.append(maak("p", "⏳ Ingediend, wacht op goedkeuring.", "zacht"));
+      else {
+        if (status === "afgekeurd") kaart.append(maak("p", "Afgekeurd. Je mag het opnieuw proberen.", "zacht"));
+        const form = maak("form"), label = maak("label", "Foto of video (max. 50 MB)");
+        const kies = maak("input"), knop = maak("button", "Indienen");
+        kies.type = "file"; kies.accept = "image/*,video/*"; kies.required = true;
+        label.append(kies); form.append(label, knop);
+        form.onsubmit = e => { e.preventDefault(); doe(knop, () => dienIn(o, kies.files[0])); };
+        kaart.append(form);
+      }
+      return kaart;
+    }
+
+    async function dienIn(o, bestand) {
+      if (bestand.size > MAX) return meld("Dit bestand is groter dan 50 MB.", true);
+      const ext = (bestand.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "bin";
+      const pad = gebruiker.id + "/" + o.id + "-" + Date.now() + "." + ext;
+      await check(db.storage.from("bewijzen").upload(pad, bestand));
+      await check(db.from("inzendingen").insert({ opdracht_id: o.id, bestand: pad }));
+      await laad();
+      meld("Ingediend! Je krijgt je punten na goedkeuring.");
+    }
+
+    async function laadBeheer() {
+      const open = await check(db.from("inzendingen")
+        .select("id, bestand, opdrachten(titel, punten), profielen(naam)").eq("status", "ingediend").order("id"));
+      const kaarten = await Promise.all(open.map(async i => {
+        const kaart = maak("article", null, "kaart"), rij = maak("div", null, "rij");
+        kaart.append(maak("h3", i.opdrachten.titel), maak("p", i.profielen.naam + " · " + i.opdrachten.punten + " punten"));
+        const { data } = await db.storage.from("bewijzen").createSignedUrl(i.bestand, 3600);
+        if (data) {
+          const link = maak("a", "Bekijk bewijs");
+          link.href = data.signedUrl; link.target = "_blank"; link.rel = "noopener";
+          rij.append(link);
+        } else rij.append(maak("span", "Bestand niet gevonden", "zacht"));
+        for (const [tekst, status, klasse] of [["Goedkeuren", "goedgekeurd", ""], ["Afkeuren", "afgekeurd", "licht"]]) {
+          const knop = maak("button", tekst, klasse);
+          knop.onclick = () => doe(knop, async () => {
+            await check(db.from("inzendingen").update({ status }).eq("id", i.id));
+            await laad();
+          });
+          rij.append(knop);
+        }
+        kaart.append(rij);
+        return kaart;
+      }));
+      $("beoordelen").replaceChildren(...kaarten);
+      if (!open.length) $("beoordelen").append(maak("p", "Niets te beoordelen.", "zacht"));
+    }
+
+    $("nieuweopdracht").onsubmit = e => {
+      e.preventDefault();
+      const form = e.target;
+      doe(form.querySelector("button"), async () => {
+        await check(db.from("opdrachten").insert({
+          titel: $("titel").value.trim(), beschrijving: $("beschrijving").value.trim(), punten: Number($("niveau").value)
+        }));
+        form.reset();
+        await laad();
+        meld("Opdracht toegevoegd.");
+      });
+    };
+
+    db.auth.getSession().then(({ data }) => toon(data.session)).catch(fout => meld(vertaal(fout), true));
+  </script>
 </body>
 </html>
