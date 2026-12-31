@@ -241,7 +241,7 @@
       const status = Object.fromEntries(mijn.map(i => [i.opdracht_id, i.status]));
       const gestart = Date.now() >= START;
       const zichtbaar = !gestart ? [] : opdrachten.filter(o =>
-        !voorbij(o) || ["ingediend", "goedgekeurd"].includes(status[o.id]));
+        begonnen(o) && !voorbij(o) || ["ingediend", "goedgekeurd"].includes(status[o.id]));
       $("opdrachtenlijst").replaceChildren(...zichtbaar.map(o => opdrachtKaart(o, status[o.id])));
       if (!zichtbaar.length) $("opdrachtenlijst").append(maak("p",
         gestart ? "Er zijn nog geen quests." : "Nog even geduld: de quests verschijnen om middernacht.", "zacht"));
@@ -257,8 +257,10 @@
       if (profiel.is_beheerder) await laadBeheer();
     }
 
+    const begonnen = o => !o.vanaf || Date.now() >= Date.parse(o.vanaf);
     const voorbij = o => !!o.tot && Date.now() >= Date.parse(o.tot);
-    const einddag = o => new Date(Date.parse(o.tot) - 1).toLocaleDateString("nl-BE",
+    const einddag = o => dag(Date.parse(o.tot) - 1);
+    const dag = d => new Date(d).toLocaleDateString("nl-BE",
       { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Brussels" });
 
     // Aftelklok. Om middernacht verschijnen de quests vanzelf.
@@ -298,38 +300,51 @@
       else if (status === "ingediend") inhoud.append(maak("p", "⏳ Ingediend, wacht op goedkeuring.", "zacht"));
       else {
         if (status === "afgekeurd") inhoud.append(maak("p", "Afgekeurd. Je mag het opnieuw proberen.", "zacht"));
-        const form = maak("form"), label = maak("label", "Foto of video (max. 50 MB)");
+        const form = maak("form"), label = maak("label", "Foto's of video's (max. 10, elk tot 50 MB)");
         const kies = maak("input"), knop = maak("button", "Indienen");
-        kies.type = "file"; kies.accept = "image/*,video/*"; kies.required = true;
+        kies.type = "file"; kies.multiple = true; kies.accept = "image/*,video/*"; kies.required = true;
         label.append(kies); form.append(label, knop);
-        form.onsubmit = e => { e.preventDefault(); doe(knop, () => dienIn(o, kies.files[0])); };
+        form.onsubmit = e => { e.preventDefault(); doe(knop, () => dienIn(o, [...kies.files], knop)); };
         inhoud.append(form);
       }
       return kaart;
     }
 
-    async function dienIn(o, bestand) {
-      if (bestand.size > MAX) return meld("Dit bestand is groter dan 50 MB.", true);
-      const ext = (bestand.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "bin";
-      const pad = gebruiker.id + "/" + o.id + "-" + Date.now() + "." + ext;
-      await check(db.storage.from("bewijzen").upload(pad, bestand));
-      await check(db.from("inzendingen").insert({ opdracht_id: o.id, bestand: pad }));
+    async function dienIn(o, bestanden, knop) {
+      if (bestanden.length > 10) return meld("Kies maximaal 10 bestanden.", true);
+      if (bestanden.some(b => b.size > MAX)) return meld("Een van je bestanden is groter dan 50 MB.", true);
+      const paden = [], basis = gebruiker.id + "/" + o.id + "-" + Date.now() + "-";
+      try {
+        for (const [i, bestand] of bestanden.entries()) {
+          knop.textContent = "Uploaden " + (i + 1) + " van " + bestanden.length;
+          const ext = (bestand.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "bin";
+          const pad = basis + (i + 1) + "." + ext;
+          await check(db.storage.from("bewijzen").upload(pad, bestand));
+          paden.push(pad);
+        }
+        const inzending = { opdracht_id: o.id, bestand: paden[0] };
+        if (paden.length > 1) inzending.extra = paden.slice(1);
+        await check(db.from("inzendingen").insert(inzending));
+      } finally { knop.textContent = "Indienen"; }
       await laad();
       meld("Ingediend! Je krijgt je punten na goedkeuring.");
     }
 
     async function laadBeheer() {
       const open = await check(db.from("inzendingen")
-        .select("id, bestand, opdrachten(titel, punten), profielen(naam)").eq("status", "ingediend").order("id"));
+        .select("*, opdrachten(titel, punten), profielen(naam)").eq("status", "ingediend").order("id"));
       const kaarten = await Promise.all(open.map(async i => {
         const kaart = maak("article", null, "kaart"), rij = maak("div", null, "rij");
         kaart.append(maak("h3", i.opdrachten.titel), maak("p", i.profielen.naam + " · " + i.opdrachten.punten + " punten"));
-        const { data } = await db.storage.from("bewijzen").createSignedUrl(i.bestand, 3600);
-        if (data) {
-          const link = maak("a", "Bekijk bewijs");
+        const paden = [i.bestand, ...(i.extra || [])];
+        const links = await Promise.all(paden.map(pad => db.storage.from("bewijzen").createSignedUrl(pad, 3600)));
+        links.forEach(({ data }, n) => {
+          const nr = paden.length > 1 ? " " + (n + 1) : "";
+          if (!data) return rij.append(maak("span", "Bestand" + nr + " niet gevonden", "zacht"));
+          const link = maak("a", "Bekijk bewijs" + nr);
           link.href = data.signedUrl; link.target = "_blank"; link.rel = "noopener";
           rij.append(link);
-        } else rij.append(maak("span", "Bestand niet gevonden", "zacht"));
+        });
         for (const [tekst, status, klasse] of [["Goedkeuren", "goedgekeurd", ""], ["Afkeuren", "afgekeurd", "licht"]]) {
           const knop = maak("button", tekst, klasse);
           knop.onclick = () => doe(knop, async () => {
@@ -350,17 +365,17 @@
 
     function beheerKaart(o) {
       const kaart = maak("article", null, "kaart"), rij = maak("div", null, "rij");
-      const pasAan = maak("button", "Aanpassen", "licht"), zet = maak("button", o.actief ? "Verwijderen" : "Terugzetten", "licht");
+      const pasAan = maak("button", "Aanpassen", "licht"), zet = maak("button", o.actief ? "Verbergen" : "Tonen", "licht");
       pasAan.onclick = () => bewerk(o);
-      // Verwijderen verbergt de quest, zodat verdiende punten blijven staan.
+      // Quests worden nooit gewist, zodat verdiende punten blijven staan.
       zet.onclick = () => doe(zet, async () => {
         await check(db.from("opdrachten").update({ actief: !o.actief }).eq("id", o.id));
         if (bewerkId === o.id) bewerk(null);
         await laad();
-        meld(o.actief ? "Quest verwijderd. Verdiende punten blijven staan." : "Quest teruggezet.");
+        meld(o.actief ? "Quest verborgen. Verdiende punten blijven staan." : "Quest is nu zichtbaar voor spelers.");
       });
       rij.append(pasAan, zet);
-      kaart.append(maak("h3", o.titel), maak("p", o.punten + " punten" + (o.actief ? "" : " · verwijderd, niet zichtbaar voor spelers"), "zacht"), rij);
+      kaart.append(maak("h3", o.titel), maak("p", o.punten + " punten" + (!o.actief ? " · verborgen" : !begonnen(o) ? " · verschijnt op " + dag(o.vanaf) : voorbij(o) ? " · afgelopen" : ""), "zacht"), rij);
       return kaart;
     }
 
