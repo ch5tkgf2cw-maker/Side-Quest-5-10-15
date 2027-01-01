@@ -57,6 +57,15 @@
     th:first-child, td:first-child { padding-left:18px; width:58px; }
     th:nth-child(n+3), td:nth-child(n+3) { text-align:right; }
     th:last-child, td:last-child { padding-right:18px; font-weight:700; }
+    #positie { border-color:var(--goud); background:var(--diep); display:flex; align-items:center; gap:18px; }
+    #positie > b { font:600 2.7rem/1 "Saira Semi Condensed","Arial Narrow",sans-serif; color:var(--goud); white-space:nowrap; }
+    #positie p { margin:2px 0; }
+    #filters { margin:0 0 12px; }
+    #filters button { padding:7px 14px; }
+    #filters button[aria-pressed=true] { background:var(--goud); color:var(--diep); }
+    .tijd { font-weight:700; color:var(--goud); }
+    tr.jij td { background:var(--diep); }
+    .datums { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:0 16px; }
     #melding { padding:12px 16px; border-radius:8px; background:var(--diep); border:1px solid var(--goud); margin:0 0 14px; }
     #melding.fout { background:#5a1c1c; border-color:#e59a90; color:#fff; }
     @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } }
@@ -121,7 +130,12 @@
 
     <div id="spel" hidden>
       <p id="welkom"></p>
-      <section id="opdrachten"><h2>Quests</h2><div id="opdrachtenlijst"></div></section>
+      <div class="kaart" id="positie" hidden><b id="plaats"></b><div><p id="stand"></p><p class="zacht" id="jacht"></p></div></div>
+      <section id="opdrachten"><h2>Quests</h2>
+        <p class="zacht" id="voortgang"></p>
+        <div class="rij" id="filters" role="group" aria-label="Quests filteren"></div>
+        <p class="zacht" id="geenfilter" hidden>Geen quests in deze selectie.</p>
+        <div id="opdrachtenlijst"></div></section>
       <section id="ranglijst"><h2>Ranglijst</h2>
         <div class="kaart"><table><thead><tr><th>#</th><th>Speler</th><th>Quests</th><th>Punten</th></tr></thead><tbody id="ranglijstrijen"></tbody></table></div>
       </section>
@@ -136,6 +150,10 @@
             <option value="5">Makkelijk (5 punten)</option>
             <option value="10">Gemiddeld (10 punten)</option>
             <option value="15">Moeilijk (15 punten)</option></select></label>
+          <div class="datums">
+            <label>Verschijnt op (mag leeg) <input id="vanaf" type="date"></label>
+            <label>Telt tot en met (mag leeg) <input id="tot" type="date"></label>
+          </div>
           <div class="rij">
             <button id="questknop">Quest toevoegen</button>
             <button type="button" class="licht" id="annuleer" hidden>Annuleren</button>
@@ -159,7 +177,8 @@
     const $ = id => document.getElementById(id);
     const NIVEAU = { 5: "Makkelijk", 10: "Gemiddeld", 15: "Moeilijk" };
     const MAX = 50 * 1024 * 1024;
-    let gebruiker = null, registreren = false, bewerkId = null;
+    let gebruiker = null, registreren = false, bewerkId = null, bewerkQuest = null;
+    let filter = "alle", bezig = 0, kiest = false, laatst = 0;
 
     function maak(tag, tekst, klasse) {
       const el = document.createElement(tag);
@@ -191,9 +210,10 @@
     // Voert een actie uit met de knop tijdelijk uitgeschakeld.
     async function doe(knop, actie) {
       knop.disabled = true;
+      bezig++;
       meld("");
       try { await actie(); } catch (fout) { meld(vertaal(fout), true); }
-      finally { knop.disabled = false; }
+      finally { knop.disabled = false; bezig--; }
     }
 
     $("wissel").onclick = () => {
@@ -227,35 +247,122 @@
       $("inloggen").hidden = !!gebruiker;
       $("spel").hidden = $("menu").hidden = !gebruiker;
       tik();
-      if (gebruiker) await laad();
+      if (gebruiker) { await laad(); vier(); }
     }
 
-    async function laad() {
+    // Is de speler iets aan het kiezen of versturen? Dan de lijst niet vernieuwen.
+    const bezet = () => bezig > 0 || kiest || [...document.querySelectorAll("#opdrachtenlijst input[type=file]")].some(i => i.files.length);
+    // Vernieuwt punten en quests als je terugkomt naar de site.
+    document.addEventListener("visibilitychange", async () => {
+      if (document.hidden || !gebruiker || bezet() || Date.now() - laatst < 30000) return;
+      try { if (await laad(true)) vier(); } catch { /* volgende keer beter */ }
+    });
+
+    // Meldt quests die sinds het vorige bezoek beoordeeld zijn.
+    let beoordeeld = [];
+    function vier() {
+      if (!beoordeeld.length) return;
+      const goed = beoordeeld.filter(b => b.status === "goedgekeurd"), af = beoordeeld.filter(b => b.status === "afgekeurd");
+      const regels = [];
+      if (goed.length) regels.push("🎉 Goedgekeurd: " + goed.map(b => b.titel + (b.punten ? " (+" + b.punten + ")" : "")).join(", ") + ".");
+      if (af.length) regels.push("Afgekeurd: " + af.map(b => b.titel).join(", ") + ".");
+      beoordeeld = [];
+      meld(regels.join(" "));
+    }
+    function vergelijk(status, opdrachten) {
+      const sleutel = "sidequest-" + gebruiker.id;
+      try {
+        const oud = JSON.parse(localStorage.getItem(sleutel) || "{}");
+        for (const [id, nu] of Object.entries(status)) {
+          if (oud[id] !== "ingediend" || nu === "ingediend") continue;
+          const o = opdrachten.find(x => String(x.id) === id);
+          beoordeeld.push({ status: nu, titel: o ? o.titel : "een quest", punten: o && o.punten });
+        }
+        localStorage.setItem(sleutel, JSON.stringify(status));
+      } catch { /* zonder opslag werkt de rest gewoon */ }
+    }
+
+    async function laad(stil = false) {
       const [profiel, opdrachten, mijn, stand] = await Promise.all([
         check(db.from("profielen").select("naam, is_beheerder").eq("id", gebruiker.id).single()),
         check(db.from("opdrachten").select("*").eq("actief", true).order("punten").order("id")),
         check(db.from("inzendingen").select("opdracht_id, status").eq("speler_id", gebruiker.id).order("id")),
         check(db.rpc("ranglijst"))
       ]);
+      if (stil && bezet()) return false;
+      laatst = Date.now();
       $("welkom").textContent = "Welkom, " + profiel.naam + "!";
       const status = Object.fromEntries(mijn.map(i => [i.opdracht_id, i.status]));
+      vergelijk(status, opdrachten);
       const gestart = Date.now() >= START;
       const zichtbaar = !gestart ? [] : opdrachten.filter(o =>
-        begonnen(o) && !voorbij(o) || ["ingediend", "goedgekeurd"].includes(status[o.id]));
+        begonnen(o) && !voorbij(o) || status[o.id]);
       $("opdrachtenlijst").replaceChildren(...zichtbaar.map(o => opdrachtKaart(o, status[o.id])));
       if (!zichtbaar.length) $("opdrachtenlijst").append(maak("p",
         gestart ? "Er zijn nog geen quests." : "Nog even geduld: de quests verschijnen om middernacht.", "zacht"));
 
+      $("filters").hidden = $("voortgang").hidden = !zichtbaar.length;
+      $("voortgang").textContent = zichtbaar.filter(o => status[o.id] === "goedgekeurd").length + " van " + zichtbaar.length + " quests gehaald";
+      toonFilter();
+
+      // De ranglijst bevat enkel namen. Bij dubbele namen weten we niet wie jij bent.
+      const zelfde = stand.filter(s => s.naam === profiel.naam), ik = zelfde.length === 1 ? zelfde[0] : null;
+      toonPositie(stand, ik);
       $("ranglijstrijen").replaceChildren(...stand.map(s => {
         const rij = maak("tr");
         const plaats = 1 + stand.filter(x => x.punten > s.punten).length;
-        rij.append(maak("td", s.punten > 0 && plaats <= 3 ? ["🥇", "🥈", "🥉"][plaats - 1] : plaats, "nr"), maak("td", s.naam), maak("td", s.aantal), maak("td", s.punten));
+        rij.append(maak("td", s.punten > 0 && plaats <= 3 ? ["🥇", "🥈", "🥉"][plaats - 1] : plaats, "nr"), maak("td", s.naam + (s === ik ? " (jij)" : "")), maak("td", s.aantal), maak("td", s.punten));
+        if (s === ik) rij.className = "jij";
         return rij;
       }));
 
       $("beheer").hidden = $("beheerlink").hidden = !profiel.is_beheerder;
       if (profiel.is_beheerder) await laadBeheer();
+      return true;
     }
+
+    // Toont je plaats en wie je kunt inhalen.
+    function toonPositie(stand, ik) {
+      $("positie").hidden = !ik;
+      if (!ik) return;
+      const plaatsVan = s => 1 + stand.filter(x => x.punten > s.punten).length;
+      const punten = n => n + (n === 1 ? " punt" : " punten");
+      const boven = stand.filter(s => s.punten > ik.punten).sort((a, b) => a.punten - b.punten)[0];
+      const gelijk = stand.filter(s => s !== ik && s.punten === ik.punten);
+      const onder = stand.filter(s => s.punten < ik.punten).sort((a, b) => b.punten - a.punten)[0];
+      $("plaats").textContent = ik.punten > 0 ? "#" + plaatsVan(ik) : "–";
+      $("stand").textContent = "Je hebt " + punten(ik.punten) + ".";
+      $("jacht").textContent = boven ? "Nog " + punten(boven.punten - ik.punten) + " om " + boven.naam + " (#" + plaatsVan(boven) + ") bij te halen."
+        : !ik.punten ? "Niemand heeft al punten. Pak jij de eerste?"
+        : gelijk.length ? "Gedeelde eerste plaats met " + gelijk.map(s => s.naam).join(", ") + "."
+        : onder ? "Je staat op kop! " + onder.naam + " volgt op " + punten(ik.punten - onder.punten) + "." : "Je staat op kop!";
+    }
+
+    const FILTERS = { alle: "Alle", open: "Nog te doen", 5: "5", 10: "10", 15: "15" };
+    for (const f of ["alle", "open", "5", "10", "15"]) {
+      const knop = maak("button", FILTERS[f], "licht");
+      knop.type = "button"; knop.dataset.filter = f;
+      if (Number(f)) knop.setAttribute("aria-label", "Quests van " + f + " punten");
+      knop.onclick = () => { filter = f; toonFilter(); };
+      $("filters").append(knop);
+    }
+    function toonFilter() {
+      for (const knop of $("filters").children) knop.setAttribute("aria-pressed", knop.dataset.filter === filter);
+      const kaarten = [...$("opdrachtenlijst").querySelectorAll("article")];
+      for (const k of kaarten) k.hidden = !(filter === "alle" || (filter === "open" ? k.dataset.open : k.dataset.punten === filter));
+      $("geenfilter").hidden = !kaarten.length || kaarten.some(k => !k.hidden);
+    }
+
+    // Aftelklok op quests die binnen twee dagen aflopen.
+    function resterend(tot) {
+      const min = Math.ceil((tot - Date.now()) / 60000);
+      if (min <= 0) return "⏱ Deze quest is afgelopen.";
+      if (min > 2880) return "";
+      return "⏱ Nog " + (min >= 60 ? Math.floor(min / 60) + " u " : "") + min % 60 + " min";
+    }
+    setInterval(() => {
+      for (const el of document.querySelectorAll(".tijd")) el.textContent = resterend(Number(el.dataset.tot));
+    }, 15000);
 
     const begonnen = o => !o.vanaf || Date.now() >= Date.parse(o.vanaf);
     const voorbij = o => !!o.tot && Date.now() >= Date.parse(o.tot);
@@ -292,17 +399,26 @@
       const kaart = maak("article", null, "kaart quest"), badge = maak("div", null, "badge"), inhoud = maak("div");
       badge.append(maak("b", o.punten), maak("span", "punten"), maak("span", NIVEAU[o.punten]));
       kaart.append(badge, inhoud);
+      kaart.dataset.punten = o.punten;
+      if ((!status || status === "afgekeurd") && !voorbij(o)) kaart.dataset.open = "1";
       if (status === "goedgekeurd") kaart.classList.add("klaar");
       inhoud.append(maak("h3", o.titel));
       if (o.beschrijving) inhoud.append(maak("p", o.beschrijving));
-      if (o.tot && !status) inhoud.append(maak("p", "Telt alleen tot en met " + einddag(o) + ".", "zacht"));
+      if (o.tot && kaart.dataset.open) {
+        const tijd = maak("p", resterend(Date.parse(o.tot)), "tijd");
+        tijd.dataset.tot = Date.parse(o.tot);
+        inhoud.append(maak("p", "Telt alleen tot en met " + einddag(o) + ".", "zacht"), tijd);
+      }
       if (status === "goedgekeurd") inhoud.append(maak("p", "✅ Goedgekeurd, je hebt " + o.punten + " punten verdiend.", "zacht"));
       else if (status === "ingediend") inhoud.append(maak("p", "⏳ Ingediend, wacht op goedkeuring.", "zacht"));
+      else if (voorbij(o)) inhoud.append(maak("p", "Afgekeurd. Deze quest is afgelopen.", "zacht"));
       else {
         if (status === "afgekeurd") inhoud.append(maak("p", "Afgekeurd. Je mag het opnieuw proberen.", "zacht"));
         const form = maak("form"), label = maak("label", "Foto's of video's (max. 10, elk tot 50 MB)");
         const kies = maak("input"), knop = maak("button", "Indienen");
         kies.type = "file"; kies.multiple = true; kies.accept = "image/*,video/*"; kies.required = true;
+        kies.onclick = () => { kiest = true; };
+        kies.onchange = kies.oncancel = () => { kiest = false; };
         label.append(kies); form.append(label, knop);
         form.onsubmit = e => { e.preventDefault(); doe(knop, () => dienIn(o, [...kies.files], knop)); };
         inhoud.append(form);
@@ -311,6 +427,7 @@
     }
 
     async function dienIn(o, bestanden, knop) {
+      if (voorbij(o)) return meld("Deze quest is afgelopen.", true);
       if (bestanden.length > 10) return meld("Kies maximaal 10 bestanden.", true);
       if (bestanden.some(b => b.size > MAX)) return meld("Een van je bestanden is groter dan 50 MB.", true);
       const paden = [], basis = gebruiker.id + "/" + o.id + "-" + Date.now() + "-";
@@ -326,7 +443,8 @@
         if (paden.length > 1) inzending.extra = paden.slice(1);
         await check(db.from("inzendingen").insert(inzending));
       } finally { knop.textContent = "Indienen"; }
-      await laad();
+      // De inzending is bewaard, ook als het vernieuwen even niet lukt.
+      try { await laad(); } catch { return meld("Ingediend! Ververs de pagina om je status te zien."); }
       meld("Ingediend! Je krijgt je punten na goedkeuring.");
     }
 
@@ -356,6 +474,7 @@
         kaart.append(rij);
         return kaart;
       }));
+      $("beheerlink").textContent = "Beheer" + (open.length ? " (" + open.length + ")" : "");
       $("beoordelen").replaceChildren(...kaarten);
       if (!open.length) $("beoordelen").append(maak("p", "Niets te beoordelen.", "zacht"));
 
@@ -379,11 +498,24 @@
       return kaart;
     }
 
+    // Datums gaan altijd over Belgische dagen, ook in de zomertijd.
+    const datum = t => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Europe/Brussels" });
+    function middernacht(d) {
+      for (const zone of ["+01:00", "+02:00"]) {
+        const t = Date.parse(d + "T00:00:00" + zone);
+        if (datum(t) === d && datum(t - 1) !== d) return t;
+      }
+    }
+    const volgendeDag = d => new Date(Date.parse(d + "T00:00:00Z") + 864e5).toISOString().slice(0, 10);
+    const veldVanaf = o => o && o.vanaf ? datum(Date.parse(o.vanaf)) : "";
+    const veldTot = o => o && o.tot ? datum(Date.parse(o.tot) - 1) : "";
+
     // Vult het formulier met een bestaande quest, of maakt het leeg (null).
     function bewerk(o) {
       bewerkId = o ? o.id : null;
+      bewerkQuest = o;
       $("nieuweopdracht").reset();
-      if (o) { $("titel").value = o.titel; $("beschrijving").value = o.beschrijving; $("niveau").value = o.punten; }
+      if (o) { $("titel").value = o.titel; $("beschrijving").value = o.beschrijving; $("niveau").value = o.punten; $("vanaf").value = veldVanaf(o); $("tot").value = veldTot(o); }
       $("questtitel").textContent = o ? "Quest aanpassen" : "Nieuwe quest";
       $("questknop").textContent = o ? "Opslaan" : "Quest toevoegen";
       $("annuleer").hidden = !o;
@@ -395,7 +527,11 @@
       e.preventDefault();
       doe($("questknop"), async () => {
         const quest = { titel: $("titel").value.trim(), beschrijving: $("beschrijving").value.trim(), punten: Number($("niveau").value) };
-        const id = bewerkId;
+        const id = bewerkId, van = $("vanaf").value, tot = $("tot").value;
+        if (van && tot && tot < van) return meld("De einddatum ligt voor de startdatum.", true);
+        // Enkel gewijzigde datums meesturen, zodat een exact uur in de database blijft staan.
+        if (van !== veldVanaf(bewerkQuest)) quest.vanaf = van ? new Date(middernacht(van)).toISOString() : null;
+        if (tot !== veldTot(bewerkQuest)) quest.tot = tot ? new Date(middernacht(volgendeDag(tot))).toISOString() : null;
         await check(id ? db.from("opdrachten").update(quest).eq("id", id) : db.from("opdrachten").insert(quest));
         bewerk(null);
         await laad();
